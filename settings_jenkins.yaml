@@ -1,0 +1,22 @@
+# Jenkins VM settings for your lab
+cluster_name: Jenkins Lab
+
+software:
+  # The optimized Vagrantfile will auto-append "-arm64" if needed for Mac M1/M2
+  box: bento/ubuntu-24.04
+
+network:
+  control_ip: 192.168.26.20
+  forward_ports: true
+  #host_port_8080: 8080
+  #host_port_50000: 50000
+
+nodes:
+  jenkins:
+    cpu: 2
+    memory: 4096
+
+jenkins:
+  # These credentials will be enforced by the new install script
+  admin_user: admin
+  admin_password: vagrant

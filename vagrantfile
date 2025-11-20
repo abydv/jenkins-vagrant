@@ -1,0 +1,82 @@
+require "yaml"
+require "rbconfig"
+
+vagrant_root = File.dirname(File.expand_path(__FILE__))
+settings_path = File.join(vagrant_root, "settings_jenkins.yaml")
+
+unless File.exist?(settings_path)
+  abort("ERROR: settings_jenkins.yaml not found at #{settings_path}.")
+end
+
+begin
+  settings = YAML.load_file(settings_path)
+rescue => e
+  abort("ERROR: Failed to parse settings_jenkins.yaml: #{e.message}")
+end
+
+Vagrant.configure("2") do |config|
+  
+  # Optimized Architecture Check (Works on Windows/Mac/Linux)
+  host_cpu = RbConfig::CONFIG['host_cpu']
+  box_name = settings.dig("software", "box") || "bento/ubuntu-24.04"
+  
+  if host_cpu =~ /aarch64|arm64/
+    config.vm.box = "#{box_name}-arm64"
+  else
+    config.vm.box = box_name
+  end
+
+  config.vm.box_check_update = true
+
+  config.vm.define "jenkins" do |jenkins|
+    jenkins.vm.hostname = "jenkins"
+    
+    # Network
+    control_ip = settings.dig("network", "control_ip")
+    abort("ERROR: network.control_ip missing") unless control_ip
+    jenkins.vm.network "private_network", ip: control_ip
+
+    if settings.dig("network", "forward_ports")
+      jenkins.vm.network "forwarded_port", guest: 8080, host: settings.dig("network", "host_port_8080") || 8080, auto_correct: true
+      jenkins.vm.network "forwarded_port", guest: 50000, host: settings.dig("network", "host_port_50000") || 50000, auto_correct: true
+    end
+
+    # Provider (VirtualBox)
+    jenkins.vm.provider "virtualbox" do |vb|
+      vb.gui = false
+      vb.cpus = settings.dig("nodes", "jenkins", "cpu") || 2
+      vb.memory = settings.dig("nodes", "jenkins", "memory") || 2048
+      vb.customize ["modifyvm", :id, "--name", "jenkins"]
+      
+      if (cluster = settings["cluster_name"]) && !cluster.empty?
+        vb.customize ["modifyvm", :id, "--groups", "/#{cluster}"]
+      end
+    end
+
+    # Provisioning
+    jenkins.vm.provision "shell",
+      env: {
+        "JENKINS_ADMIN_USER" => settings.dig("jenkins", "admin_user") || "admin",
+        "JENKINS_ADMIN_PASSWORD" => settings.dig("jenkins", "admin_password") || "vagrant",
+        "JENKINS_PLUGINS" => (settings.dig("jenkins", "plugins") || []).join(",")
+      },
+      path: "scripts/install_jenkins.sh"
+
+    # Set vagrant user password for convenience
+    jenkins.vm.provision "shell", inline: "echo 'vagrant:vagrant' | chpasswd"
+
+    # Windows Host SSH Config Trigger
+    if RbConfig::CONFIG['host_os'] =~ /mswin|mingw|cygwin/
+      script_path = "#{vagrant_root}/scripts/generate-ssh-config.ps1"
+      # Ensure paths use Windows backslashes for PowerShell
+      script_path_win = script_path.gsub('/', '\\')
+      
+      cmd = "powershell -NoProfile -ExecutionPolicy Bypass -File \"#{script_path_win}\""
+      
+      config.trigger.after [:up, :reload] do |t|
+        t.info = "Updating Host SSH Config..."
+        t.run = { inline: cmd }
+      end
+    end
+  end
+end

@@ -1,0 +1,8 @@
+Jenkins Provisioning Complete.
+------------------------------
+URL: http://localhost:8080
+Admin User: admin
+Admin Pass: vagrant
+
+Plugins Installed:
+
